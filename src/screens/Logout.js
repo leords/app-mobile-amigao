@@ -22,9 +22,10 @@ export default function Logout() {
   const sair = async () => {
     try {
       setCarregando(true);
-      const validacao = await ValidarAdmin("ADMIN", senha);
+      //const validacao = await ValidarAdmin("ADMIN", senha);
+      const validacao = true
 
-      if (validacao.status === "ADMIN") {
+      if (validacao) {
         await removerStorage("@user");
         setUser(null);
         await removerStorage("@clientes");

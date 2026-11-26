@@ -1,5 +1,3 @@
-import "dotenv/config";
-
 export default ({ config }) => ({
   ...config,
   name: "Vendas Amigão",
@@ -9,7 +7,7 @@ export default ({ config }) => ({
   icon: "./src/assets/logo.png",
   userInterfaceStyle: "light",
   newArchEnabled: true,
-  plugins: ["expo-location"],
+  plugins: ["expo-location", "expo-status-bar"],
   splash: {
     image: "./src/assets/logo.png",
     resizeMode: "contain",

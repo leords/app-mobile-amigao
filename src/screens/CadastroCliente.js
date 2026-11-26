@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import {
   Alert,
   TouchableOpacity,
@@ -9,438 +9,849 @@ import {
   Text,
   ScrollView,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
-import Cabecalho from "../components/Cabecalho";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
 import { BuscarCNPJ } from "../services/buscarCNPJ";
 import { validarCNPJ } from "../utils/ValidarCNPJ";
 import { validarCPF } from "../utils/ValidarCPF";
 import { gerarNumeroUID } from "../utils/Uid";
 import { useAuth } from "../context/AuthContext";
-import { enviarSolicitacaoNovoCadastroPlanilha } from "../services/enviarSolicitacaoNovoCadastroPlanilha";
+import { usarClientes } from "../context/ClientesContext";
+import { criarClienteExterno } from "../API/criarClienteExterno";
 import { dataHoraFormatada } from "../utils/Data";
 import { adicionarStorage } from "../storage/ControladorStorage";
-import { useNavigation } from "@react-navigation/native";
 
 export default function CadastroCliente() {
+  const navegacao = useNavigation();
+  const { user } = useAuth();
+  const { atualizarClientes } = usarClientes();
+
+  // Estados do formulário
   const [identificadorUnico, setIdentificadorUnico] = useState("");
   const [nome, setNome] = useState("");
   const [cidade, setCidade] = useState("");
   const [endereco, setEndereco] = useState("");
   const [telefone, setTelefone] = useState("");
-  const [frequencia, setFrequencia] = useState("");
+  const [frequencia, setFrequencia] = useState("SEMANAL");
   const [atendimento, setAtendimento] = useState("");
-  const [feedback, setFeedback] = useState("");
-  const [editable, setEditable] = useState(false);
+
+  // Estados de validação e feedback
+  const [feedbackErro, setFeedbackErro] = useState("");
   const [retornoValidacao, setRetornoValidacao] = useState("");
-  const [MEI, setMEI] = useState();
+  const [validandoCNPJ, setValidandoCNPJ] = useState(false);
+  const [salvando, setSalvando] = useState(false);
 
-  const imagem = require("../assets/logo.png");
+  const somenteDigitos = (valor) => (valor || "").replace(/\D/g, "");
 
-  const { user, sincronizando, setSincronizando } = useAuth();
-
-  const navegacao = useNavigation();
+  const handleIdentificador = (valor) => {
+    setIdentificadorUnico(somenteDigitos(valor));
+    setFeedbackErro("");
+    setRetornoValidacao("");
+  };
 
   const processarCNPJ = async () => {
-    try {
-      if (!validarCNPJ(identificadorUnico)) {
-        setFeedback("Verifique se o CNPJ está correto");
-        throw new Error("CNPJ inválido");
-      }
-      setFeedback("");
-      setEditable(false);
-      const dados = await BuscarCNPJ(identificadorUnico);
-      setRetornoValidacao("CNPJ válido");
+    if (validandoCNPJ) return;
 
-      setNome(dados.nome_fantasia);
-      setCidade(dados.municipio);
-      setEndereco(`${dados.logradouro}, ${dados.numero} - ${dados.bairro}`);
-      setTelefone(dados.ddd_telefone_1);
-      setMEI(dados.opcao_pelo_mei);
-      if (MEI) {
-        setRetornoValidacao("CNPJ MEI válido. Preencha o nome!");
-      }
+    if (!validarCNPJ(identificadorUnico)) {
+      setFeedbackErro("CNPJ inválido. Verifique os dígitos informados.");
+      setRetornoValidacao("");
+      return;
+    }
+
+    setFeedbackErro("");
+    setValidandoCNPJ(true);
+
+    try {
+      const dados = await BuscarCNPJ(identificadorUnico);
+
+      // Preenche com o nome fantasia ou razão social
+      const nomeEncontrado =
+        dados.nome_fantasia || dados.razao_social || "";
+      setNome(nomeEncontrado);
+
+      setCidade(dados.municipio || "");
+
+      const enderecoMontado = [
+        dados.logradouro,
+        dados.numero,
+        dados.bairro ? `- ${dados.bairro}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      setEndereco(enderecoMontado);
+      setTelefone(dados.ddd_telefone_1 || "");
+
+      setRetornoValidacao(
+        dados.opcao_pelo_mei
+          ? "CNPJ MEI válido. Revise o nome se necessário."
+          : "CNPJ válido! Dados carregados da Receita Federal."
+      );
     } catch (error) {
-      console.log(error);
+      console.log("Erro ao buscar CNPJ:", error);
+      setRetornoValidacao("");
+      setFeedbackErro(
+        "Não foi possível consultar a Receita no momento. Preencha os dados manualmente."
+      );
+    } finally {
+      setValidandoCNPJ(false);
     }
   };
 
   const processarCPF = () => {
-    try {
-      if (!validarCPF(identificadorUnico)) {
-        setFeedback("Verifique se o CPF está correto");
-        throw new Error("CPF inválido");
-      }
-      setEditable(true);
-      setRetornoValidacao("CPF válido. Preencha todos os dados abaixo!");
-    } catch (error) {
-      console.log(error);
+    if (!validarCPF(identificadorUnico)) {
+      setFeedbackErro("CPF inválido. Verifique os 11 dígitos informados.");
+      setRetornoValidacao("");
+      return;
     }
+
+    setFeedbackErro("");
+    setRetornoValidacao("CPF válido! Preencha os dados cadastrais abaixo.");
+  };
+
+  const validarDocumento = () => {
+    const limpo = somenteDigitos(identificadorUnico);
+    if (limpo.length === 14) return processarCNPJ();
+    if (limpo.length === 11) return processarCPF();
+
+    Alert.alert(
+      "Identificador Incompleto",
+      "Digite 14 dígitos para CNPJ ou 11 dígitos para CPF."
+    );
+  };
+
+  const limparFormulario = () => {
+    setIdentificadorUnico("");
+    setNome("");
+    setCidade("");
+    setEndereco("");
+    setTelefone("");
+    setFrequencia("SEMANAL");
+    setAtendimento("");
+    setFeedbackErro("");
+    setRetornoValidacao("");
   };
 
   const enviarCadastro = async () => {
-    setSincronizando(true);
+    if (!nome || !nome.trim()) {
+      Alert.alert(
+        "Campo obrigatório",
+        "O Nome / Razão Social do cliente é obrigatório!"
+      );
+      return;
+    }
+
+    if (!atendimento) {
+      Alert.alert(
+        "Dia de Atendimento",
+        "Selecione o dia da semana da rota de atendimento!"
+      );
+      return;
+    }
+
+    if (!frequencia) {
+      Alert.alert(
+        "Frequência de Visita",
+        "Selecione a frequência de atendimento (ex: SEMANAL)!"
+      );
+      return;
+    }
+
+    setSalvando(true);
     try {
-      if (!frequencia || !atendimento) {
-        Alert.alert("Atendimento e frequencia são obrigatórios!");
-      }
+      const vendedorNome = user?.nome
+        ? String(user.nome).trim().toUpperCase()
+        : "";
 
-      const novoCadastro = [
-        gerarNumeroUID(),
-        nome.toUpperCase(),
-        identificadorUnico.toUpperCase(),
-        "",
-        cidade.toUpperCase(),
-        endereco.toUpperCase(),
-        telefone,
-        user.toUpperCase(),
-        atendimento.toUpperCase(),
-        frequencia.toUpperCase(),
-        "ATIVO",
-      ];
-
-      const novoCadastroLista = {
-        data: dataHoraFormatada(),
-        id: novoCadastro[0],
-        nome: nome,
-        identificadorUnico,
-        cidade,
-        endereco,
-        telefone,
-        user,
-        atendimento,
-        frequencia,
+      const payload = {
+        nome: nome.trim(),
+        cnpj: identificadorUnico ? identificadorUnico.trim() : "",
+        cidade: cidade ? cidade.trim() : "",
+        endereco: endereco ? endereco.trim() : "",
+        telefone: telefone ? telefone.trim() : "",
+        vendedor: vendedorNome,
+        atendimento: atendimento || "SEGUNDA",
+        frequencia: frequencia || "SEMANAL",
+        status: "ativo",
       };
 
-      //transforma os valores do objeto em um array
-      const valores = Object.values(novoCadastroLista);
+      // 1. Envia diretamente para o banco de dados via API
+      const resposta = await criarClienteExterno(payload);
+      const clienteCriado = resposta?.resultado;
 
-      const camposValidos = valores.some(
-        (c) => c === undefined || c === null || c === ""
-      );
-
-      if (camposValidos) {
-        Alert.alert("Preencha todos os campos!");
-        setSincronizando(false);
-
-        return; //interrompe aqui
-      }
+      // 2. Grava no storage local (@cadastro) para histórico na tela ListaCadastros
+      const novoCadastroLista = {
+        id: clienteCriado?.id || gerarNumeroUID(),
+        data: dataHoraFormatada(),
+        nome: clienteCriado?.nome || payload.nome,
+        identificadorUnico: clienteCriado?.cnpj || payload.cnpj,
+        cidade: clienteCriado?.cidade || payload.cidade,
+        endereco: clienteCriado?.endereco || payload.endereco,
+        telefone: clienteCriado?.telefone || payload.telefone,
+        user: vendedorNome,
+        atendimento: clienteCriado?.atendimento || payload.atendimento,
+        frequencia: clienteCriado?.frequencia || payload.frequencia,
+        status: clienteCriado?.status || "ativo",
+      };
 
       await adicionarStorage("@cadastro", novoCadastroLista);
 
-      const cadastro = await enviarSolicitacaoNovoCadastroPlanilha(
-        novoCadastro
-      );
-
-      if (cadastro.ok) {
-        Alert.alert("Cadastro realizado com sucesso!");
-        setIdentificadorUnico("");
-        setNome("");
-        setCidade("");
-        setEndereco("");
-        setTelefone("");
-        setFrequencia("");
-        setAtendimento("");
-        setFeedback("");
-        setEditable(false);
-
-        setSincronizando(false);
-      } else if (
-        cadastro.ok &&
-        cadastro.message === "Formato de dados inválido"
-      ) {
-        Alert.alert("Formato de dados inválido");
-        setSincronizando(false);
-      } else {
-        Alert.alert("Erro ao cadastrar");
-        setSincronizando(false);
+      // 3. Atualiza a lista global de clientes no contexto
+      try {
+        await atualizarClientes();
+      } catch (errAtualizar) {
+        console.log(
+          "Aviso: Falha ao recarregar lista local de clientes:",
+          errAtualizar.message
+        );
       }
+
+      Alert.alert(
+        "Cadastro Realizado",
+        `Cliente "${clienteCriado?.nome || payload.nome}" cadastrado com sucesso no banco de dados!`,
+        [
+          {
+            text: "OK",
+            onPress: () => {
+              limparFormulario();
+              navegacao.navigate("ListaCadastros");
+            },
+          },
+        ]
+      );
     } catch (error) {
-      setSincronizando(false);
-      console.log(error);
+      console.log("Erro ao cadastrar cliente:", error);
+      Alert.alert(
+        "Falha ao Cadastrar",
+        error.message ||
+          "Não foi possível cadastrar o cliente. Verifique sua conexão."
+      );
+    } finally {
+      setSalvando(false);
     }
   };
 
+  const confirmarEnvio = () => {
+    if (!nome.trim()) {
+      Alert.alert("Atenção", "Preencha o Nome do cliente antes de confirmar.");
+      return;
+    }
+
+    Alert.alert(
+      "Confirmar Cadastro",
+      `Deseja cadastrar "${nome.trim()}" no banco de dados da distribuidora?`,
+      [
+        { text: "Revisar", style: "cancel" },
+        { text: "Confirmar", onPress: enviarCadastro },
+      ]
+    );
+  };
+
+  const diasAtendimento = [
+    "SEGUNDA",
+    "TERÇA",
+    "QUARTA",
+    "QUINTA",
+    "SEXTA",
+    "SÁBADO",
+  ];
+
+  const opcoesFrequencia = ["SEMANAL", "QUINZENAL", "MENSAL"];
+
   return (
-    <View style={estilos.container}>
-      {sincronizando ? (
-        <View
-          style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      {/* CABEÇALHO PADRÃO */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.botaoVoltar}
+          onPress={() => navegacao.navigate("Home")}
         >
-          <ActivityIndicator size="large" color="red" marginTop={30} />
-          <Text style={{ marginTop: 20 }}>Aguarde um momento...</Text>
+          <Ionicons name="arrow-back" size={24} color="#212529" />
+          <Text style={styles.textoVoltar}>Menu</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.tituloHeader}>Novo Cliente</Text>
+
+        <TouchableOpacity
+          style={styles.botaoCadastrosHeader}
+          onPress={() => navegacao.navigate("ListaCadastros")}
+        >
+          <Ionicons name="people-outline" size={18} color="#198754" />
+          <Text style={styles.textoCadastrosHeader}>Cadastros</Text>
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* BANNER DE INFORMAÇÃO */}
+        <View style={styles.cardBanner}>
+          <Ionicons name="business" size={22} color="#198754" />
+          <View style={{ marginLeft: 10, flex: 1 }}>
+            <Text style={styles.bannerTitulo}>
+              Cadastro Centralizado no Banco
+            </Text>
+            <Text style={styles.bannerDescricao}>
+              O cliente é salvo diretamente no servidor e fica disponível para
+              pedidos imediatamente.
+            </Text>
+          </View>
         </View>
-      ) : (
-        <>
-          <Cabecalho
-            onPress={() => {
-              navegacao.navigate("ListaCadastros");
-            }}
-            icone="list"
-            descriptionIcone="Cadastros"
-            image={imagem}
+
+        {/* SEÇÃO 1: CONSULTA DE CNPJ / CPF */}
+        <View style={styles.secaoCard}>
+          <View style={styles.secaoTituloLinha}>
+            <Ionicons name="finger-print-outline" size={18} color="#198754" />
+            <Text style={styles.secaoTitulo}>1. Identificação Fiscal</Text>
+          </View>
+          <Text style={styles.secaoSubtitulo}>
+            Digite o CNPJ ou CPF para buscar os dados automaticamente na Receita
+          </Text>
+
+          <View style={styles.linhaValidacaoDoc}>
+            <TextInput
+              style={styles.inputDoc}
+              keyboardType="number-pad"
+              placeholder="Digite CNPJ ou CPF (somente números)"
+              placeholderTextColor="#ADB5BD"
+              value={identificadorUnico}
+              onChangeText={handleIdentificador}
+              maxLength={14}
+              returnKeyType="done"
+            />
+
+            <TouchableOpacity
+              style={[
+                styles.botaoValidar,
+                validandoCNPJ && styles.botaoDesabilitado,
+              ]}
+              onPress={validarDocumento}
+              disabled={validandoCNPJ}
+              activeOpacity={0.8}
+            >
+              {validandoCNPJ ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Ionicons
+                    name="search"
+                    size={16}
+                    color="#FFFFFF"
+                    style={{ marginRight: 4 }}
+                  />
+                  <Text style={styles.textoBotaoValidar}>VALIDAR</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {/* Feedback de Validação */}
+          {!!retornoValidacao && (
+            <View style={styles.boxFeedbackOk}>
+              <Ionicons name="checkmark-circle" size={16} color="#198754" />
+              <Text style={styles.textoFeedbackOk}>{retornoValidacao}</Text>
+            </View>
+          )}
+
+          {!!feedbackErro && (
+            <View style={styles.boxFeedbackErro}>
+              <Ionicons name="alert-circle" size={16} color="#DC3545" />
+              <Text style={styles.textoFeedbackErro}>{feedbackErro}</Text>
+            </View>
+          )}
+        </View>
+
+        {/* SEÇÃO 2: DADOS CADASTRAIS */}
+        <View style={styles.secaoCard}>
+          <View style={styles.secaoTituloLinha}>
+            <Ionicons name="document-text-outline" size={18} color="#198754" />
+            <Text style={styles.secaoTitulo}>2. Dados da Empresa / Cliente</Text>
+          </View>
+
+          <CampoFormulario
+            label="Nome ou Razão Social"
+            obrigatorio
+            valor={nome}
+            onChangeText={setNome}
+            placeholder="Ex: Mercado Central Ltda"
+            autoCapitalize="characters"
           />
 
-          {/* 🔽 ScrollView aqui */}
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={estilos.scrollContainer}
-            style={{ backgroundColor: "#f8f7f7ff", borderRadius: 5 }}
-          >
-            {/* Identificador Único */}
-            <View style={estilos.containerCodigoUnico}>
-              <Text style={estilos.label}>Digite o CNPJ ou CPF:</Text>
+          <CampoFormulario
+            label="Cidade"
+            obrigatorio
+            valor={cidade}
+            onChangeText={setCidade}
+            placeholder="Ex: Canoinhas"
+            autoCapitalize="characters"
+          />
 
-              <TextInput
-                style={estilos.input}
-                keyboardType="decimal-pad"
-                placeholder="Digite sem formatação."
-                value={identificadorUnico}
-                onChangeText={setIdentificadorUnico}
-              />
+          <CampoFormulario
+            label="Endereço Completo"
+            obrigatorio
+            valor={endereco}
+            onChangeText={setEndereco}
+            placeholder="Rua, número, bairro ou referência"
+            autoCapitalize="characters"
+          />
 
-              <TouchableOpacity
-                style={estilos.botao}
-                onPress={() => {
-                  if (identificadorUnico.length === 14) return processarCNPJ();
-                  if (identificadorUnico.length === 11) return processarCPF();
+          <CampoFormulario
+            label="Telefone / WhatsApp"
+            obrigatorio
+            valor={telefone}
+            onChangeText={setTelefone}
+            placeholder="(47) 99999-9999"
+            keyboardType="phone-pad"
+            maxLength={16}
+          />
+        </View>
 
-                  Alert.alert(
-                    "Atenção",
-                    "Digite um CNPJ (14 dígitos) ou CPF (11 dígitos)."
-                  );
-                }}
-              >
-                <Text style={estilos.textoBotao}>VALIDAR</Text>
-              </TouchableOpacity>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: "300",
-                  marginTop: 6,
-                  color: "#117e17ff",
-                }}
-              >
-                {retornoValidacao}
+        {/* SEÇÃO 3: ROTA E ATENDIMENTO */}
+        <View style={styles.secaoCard}>
+          <View style={styles.secaoTituloLinha}>
+            <Ionicons name="map-outline" size={18} color="#198754" />
+            <Text style={styles.secaoTitulo}>3. Rota e Atendimento</Text>
+          </View>
+
+          {/* Vendedor Vinculado */}
+          <View style={styles.boxVendedor}>
+            <Text style={styles.labelVendedor}>Vendedor Responsável:</Text>
+            <View style={styles.badgeVendedor}>
+              <Ionicons name="person" size={14} color="#198754" />
+              <Text style={styles.textoNomeVendedor}>
+                {user?.nome ? user.nome.toUpperCase() : "VENDEDOR LOGADO"}
               </Text>
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: "200",
-                  marginTop: 4,
-                  color: "red",
-                }}
-              >
-                {feedback}
-              </Text>
-
-              <View style={estilos.divisor} />
             </View>
+          </View>
 
-            {/* Campos principais */}
-            <View style={estilos.containerInput}>
-              {/* CamposTexto é um componente criado abaixo */}
-              {MEI ? (
-                <CampoTexto
-                  label="Nome"
-                  valor={nome}
-                  editavel={true}
-                  setValor={setNome}
-                />
-              ) : (
-                <CampoTexto
-                  label="Nome"
-                  valor={nome}
-                  editavel={editable}
-                  setValor={setNome}
-                />
-              )}
-              <CampoTexto
-                label="Cidade"
-                valor={cidade}
-                editavel={editable}
-                setValor={setCidade}
-              />
-              <CampoTexto
-                label="Endereço"
-                valor={endereco}
-                editavel={editable}
-                setValor={setEndereco}
-              />
-              <CampoTexto
-                label="Telefone"
-                valor={telefone}
-                setValor={setTelefone}
-              />
-            </View>
-
-            {/* Atendimento */}
-            <View style={estilos.containerLista}>
-              <Text style={estilos.label}>Atendimento:</Text>
-              <FlatList
-                data={["SEGUNDA", "TERÇA", "QUARTA", "QUINTA", "SEXTA"]}
-                keyExtractor={(item) => item}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                renderItem={({ item }) => (
+          {/* Dia de Atendimento */}
+          <View style={styles.grupoSelecao}>
+            <Text style={styles.labelCampo}>
+              Dia de Atendimento (Rota) <Text style={styles.asterisco}>*</Text>
+            </Text>
+            <FlatList
+              data={diasAtendimento}
+              keyExtractor={(item) => item}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.listaChips}
+              renderItem={({ item }) => {
+                const selecionado = atendimento === item;
+                return (
                   <TouchableOpacity
                     style={[
-                      estilos.itemLista,
-                      atendimento === item && estilos.itemSelecionado,
+                      styles.chip,
+                      selecionado && styles.chipSelecionado,
                     ]}
                     onPress={() => setAtendimento(item)}
+                    activeOpacity={0.7}
                   >
+                    {selecionado && (
+                      <Ionicons
+                        name="checkmark"
+                        size={14}
+                        color="#FFFFFF"
+                        style={{ marginRight: 4 }}
+                      />
+                    )}
                     <Text
                       style={[
-                        estilos.textoItem,
-                        atendimento === item && estilos.textoSelecionado,
+                        styles.textoChip,
+                        selecionado && styles.textoChipSelecionado,
                       ]}
                     >
                       {item}
                     </Text>
                   </TouchableOpacity>
-                )}
-              />
-            </View>
+                );
+              }}
+            />
+          </View>
 
-            {/* Frequência */}
-            <View style={estilos.containerLista}>
-              <Text style={estilos.label}>Frequência:</Text>
-              <FlatList
-                data={["SEMANAL", "QUINZENAL"]}
-                keyExtractor={(item) => item}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                renderItem={({ item }) => (
+          {/* Frequência de Atendimento */}
+          <View style={styles.grupoSelecao}>
+            <Text style={styles.labelCampo}>
+              Frequência de Visita <Text style={styles.asterisco}>*</Text>
+            </Text>
+            <View style={styles.linhaFrequencia}>
+              {opcoesFrequencia.map((item) => {
+                const selecionado = frequencia === item;
+                return (
                   <TouchableOpacity
+                    key={item}
                     style={[
-                      estilos.itemLista,
-                      frequencia === item && estilos.itemSelecionado,
+                      styles.chipFrequencia,
+                      selecionado && styles.chipFrequenciaSelecionado,
                     ]}
                     onPress={() => setFrequencia(item)}
+                    activeOpacity={0.7}
                   >
                     <Text
                       style={[
-                        estilos.textoItem,
-                        frequencia === item && estilos.textoSelecionado,
+                        styles.textoChipFrequencia,
+                        selecionado && styles.textoChipFrequenciaSelecionado,
                       ]}
                     >
                       {item}
                     </Text>
                   </TouchableOpacity>
-                )}
-              />
+                );
+              })}
             </View>
+          </View>
+        </View>
 
-            {/* Botão Final */}
-            <TouchableOpacity
-              style={[estilos.botao, { marginTop: 30, marginBottom: 40 }]}
-              onPress={() => enviarCadastro()}
-            >
-              <Text style={estilos.textoBotao}>CADASTRAR</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </>
-      )}
-    </View>
+        {/* BOTÃO PRINCIPAL DE CADASTRO */}
+        <TouchableOpacity
+          style={[styles.botaoSalvar, salvando && styles.botaoDesabilitado]}
+          onPress={confirmarEnvio}
+          disabled={salvando}
+          activeOpacity={0.8}
+        >
+          {salvando ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <>
+              <Ionicons
+                name="checkmark-circle"
+                size={22}
+                color="#FFFFFF"
+                style={{ marginRight: 8 }}
+              />
+              <Text style={styles.textoBotaoSalvar}>CADASTRAR CLIENTE</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
-function CampoTexto({ label, valor, setValor, editavel }) {
+// Subcomponente de Campo de Texto Padronizado
+function CampoFormulario({
+  label,
+  valor,
+  onChangeText,
+  placeholder,
+  obrigatorio = false,
+  keyboardType = "default",
+  maxLength,
+  autoCapitalize = "none",
+}) {
   return (
-    <View style={estilos.campoContainer}>
-      <Text style={estilos.labelCampo}>{label}</Text>
+    <View style={styles.campoContainer}>
+      <Text style={styles.labelCampo}>
+        {label} {obrigatorio && <Text style={styles.asterisco}>*</Text>}
+      </Text>
       <TextInput
-        style={estilos.input}
+        style={styles.inputPadrao}
         value={valor}
-        onChangeText={setValor}
-        editable={editavel}
-        placeholder=""
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor="#ADB5BD"
+        keyboardType={keyboardType}
+        maxLength={maxLength}
+        autoCapitalize={autoCapitalize}
+        returnKeyType="next"
       />
     </View>
   );
 }
 
-const estilos = StyleSheet.create({
+const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#FFF",
-    padding: 14,
+    backgroundColor: "#F8F9FA",
   },
-  scrollContainer: {
-    paddingHorizontal: 16,
-    paddingBottom: 60, // 👈 garante espaço para rolar até o final
-  },
-  containerCodigoUnico: {
+  header: {
+    flexDirection: "row",
     alignItems: "center",
-    marginBottom: 20,
-    marginTop: 20,
+    justifyContent: "space-between",
+    paddingTop: 45,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E9ECEF",
   },
-  label: {
-    fontSize: 16,
+  botaoVoltar: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  textoVoltar: {
+    fontSize: 14,
+    color: "#212529",
+    marginLeft: 4,
     fontWeight: "500",
-    color: "#333",
-    marginBottom: 8,
-    alignSelf: "flex-start",
   },
-  input: {
-    borderWidth: 1,
-    borderColor: "#CCC",
+  tituloHeader: {
+    fontSize: 17,
+    fontWeight: "bold",
+    color: "#212529",
+  },
+  botaoCadastrosHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E8F5E9",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 8,
-    padding: 12,
-    marginVertical: 10,
-    width: "100%",
-    color: "#6d6b6bff",
+    gap: 4,
   },
-  botao: {
+  textoCadastrosHeader: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#198754",
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+  },
+  cardBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E8F5E9",
+    borderLeftWidth: 4,
+    borderLeftColor: "#198754",
+    borderRadius: 10,
+    padding: 14,
+    marginBottom: 16,
+  },
+  bannerTitulo: {
+    fontSize: 13,
+    fontWeight: "bold",
+    color: "#198754",
+  },
+  bannerDescricao: {
+    fontSize: 12,
+    color: "#2E7D32",
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  secaoCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#E9ECEF",
+    elevation: 1,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+  },
+  secaoTituloLinha: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
+  secaoTitulo: {
+    fontSize: 15,
+    fontWeight: "bold",
+    color: "#212529",
+  },
+  secaoSubtitulo: {
+    fontSize: 12,
+    color: "#6C757D",
+    marginBottom: 14,
+  },
+  linhaValidacaoDoc: {
+    flexDirection: "row",
+    gap: 10,
+    alignItems: "center",
+  },
+  inputDoc: {
+    flex: 1,
+    height: 48,
+    backgroundColor: "#F8F9FA",
+    borderWidth: 1,
+    borderColor: "#CED4DA",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    color: "#212529",
+  },
+  botaoValidar: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#56C56A",
+    backgroundColor: "#198754",
+    paddingHorizontal: 14,
     height: 48,
-    width: "100%",
-    borderRadius: 10,
+    borderRadius: 8,
+  },
+  textoBotaoValidar: {
+    color: "#FFFFFF",
+    fontWeight: "bold",
+    fontSize: 13,
+  },
+  boxFeedbackOk: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E8F5E9",
+    borderRadius: 6,
+    padding: 10,
     marginTop: 10,
+    gap: 6,
   },
-  textoBotao: {
-    color: "#FFF",
-    fontWeight: "600",
-    fontSize: 16,
+  textoFeedbackOk: {
+    fontSize: 12,
+    color: "#198754",
+    fontWeight: "500",
+    flex: 1,
   },
-  divisor: {
-    borderBottomWidth: 1,
-    borderBottomColor: "#aaa",
-    borderStyle: "dashed",
-    marginVertical: 15,
-    width: "100%",
+  boxFeedbackErro: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFEBEE",
+    borderRadius: 6,
+    padding: 10,
+    marginTop: 10,
+    gap: 6,
   },
-  containerInput: {},
+  textoFeedbackErro: {
+    fontSize: 12,
+    color: "#DC3545",
+    fontWeight: "500",
+    flex: 1,
+  },
   campoContainer: {
-    marginBottom: 10,
+    marginBottom: 12,
   },
   labelCampo: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: "#575454",
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#495057",
+    marginBottom: 6,
   },
-  containerLista: {
-    marginTop: 20,
+  asterisco: {
+    color: "#DC3545",
   },
-  itemLista: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+  inputPadrao: {
+    height: 46,
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#CCC",
+    borderColor: "#CED4DA",
     borderRadius: 8,
-    marginRight: 10,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    color: "#212529",
   },
-  itemSelecionado: {
-    backgroundColor: "#56C56A",
-    borderColor: "#56C56A",
+  boxVendedor: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#F8F9FA",
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 14,
   },
-  textoItem: {
-    color: "#333",
+  labelVendedor: {
+    fontSize: 12,
+    color: "#6C757D",
     fontWeight: "500",
   },
-  textoSelecionado: {
-    color: "#FFF",
+  badgeVendedor: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E8F5E9",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    gap: 4,
+  },
+  textoNomeVendedor: {
+    fontSize: 11,
+    fontWeight: "bold",
+    color: "#198754",
+  },
+  grupoSelecao: {
+    marginTop: 10,
+  },
+  listaChips: {
+    gap: 8,
+    paddingVertical: 4,
+  },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: "#F1F3F5",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#E9ECEF",
+  },
+  chipSelecionado: {
+    backgroundColor: "#198754",
+    borderColor: "#198754",
+  },
+  textoChip: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#495057",
+  },
+  textoChipSelecionado: {
+    color: "#FFFFFF",
+  },
+  linhaFrequencia: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 4,
+  },
+  chipFrequencia: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+    backgroundColor: "#F1F3F5",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#E9ECEF",
+  },
+  chipFrequenciaSelecionado: {
+    backgroundColor: "#198754",
+    borderColor: "#198754",
+  },
+  textoChipFrequencia: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#495057",
+  },
+  textoChipFrequenciaSelecionado: {
+    color: "#FFFFFF",
+  },
+  botaoSalvar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#198754",
+    height: 52,
+    borderRadius: 10,
+    marginTop: 8,
+    marginBottom: 20,
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+  },
+  textoBotaoSalvar: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "bold",
+  },
+  botaoDesabilitado: {
+    opacity: 0.6,
   },
 });

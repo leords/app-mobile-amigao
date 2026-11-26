@@ -16,6 +16,7 @@ export async function ObterLocalizacaoAtual() {
     return {
       latitude: localizacao.coords.latitude,
       longitude: localizacao.coords.longitude,
+      accuracy: localizacao.coords.accuracy 
     };
   } catch (error) {
     console.error("Erro ao obter localização:", error);

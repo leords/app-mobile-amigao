@@ -1,6 +1,12 @@
 import * as Network from "expo-network";
 
 export const testeConexao = async () => {
-  const networkState = await Network.getNetworkStateAsync();
-  return networkState.isConnected && networkState.isInternetReachable;
+  try {
+    const networkState = await Network.getNetworkStateAsync();
+    // Em redes locais/Wi-Fi interno, isInternetReachable pode ser falso ou null
+    // mesmo com conexão ativa ao servidor da distribuidora.
+    return !!networkState.isConnected;
+  } catch {
+    return false;
+  }
 };

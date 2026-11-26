@@ -1,103 +1,126 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState, useCallback } from "react";
 import {
   View,
   TextInput,
   FlatList,
   Text,
   StyleSheet,
-  ActivityIndicator,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import * as Progress from "react-native-progress";
 import Cabecalho from "../components/Cabecalho";
-import { buscarProdutosDaAPI } from "../services/ProdutosService";
-import { buscarStorage } from "../storage/ControladorStorage";
+import { usarProdutos } from "../context/ProdutosContext";
+import { formatarMoeda } from "../utils/formatarMoeda";
 
 export default function ListaProduto() {
-  const [produtos, setProdutos] = useState([]);
-  const [busca, setBusca] = useState("");
-  //const [produtosFiltrados, setProdutosFiltrados] = useState([]);
-  const [carregando, setCarregando] = useState(false);
-
   const imagem = require("../assets/vasilhames.png");
 
-  useEffect(() => {
-    carregarProdutosLocais();
-  }, []);
+  const [busca, setBusca] = useState("");
 
-  /*   useEffect(() => {
-    filtrarProdutos();
-  }, [busca, produtos]); */
+  const { produtos, carregandoProdutos, atualizarProdutos } = usarProdutos();
 
-  const carregarProdutosLocais = async () => {
-    try {
-      const jsonValue = await buscarStorage("@produtos");
-      if (Array.isArray(jsonValue) && jsonValue.length > 0) {
-        setProdutos(jsonValue);
-      } else {
-        setCarregando(true);
-        await buscarProdutosDaAPI(setProdutos);
-        setCarregando(false);
-      }
-    } catch (e) {
-      console.error("Erro ao carregar produtos locais:", e);
-      setCarregando(false);
-    }
-  };
-  // hook useMemo é usado para memorizar valores calculados. evitando calculos toda vez que o componente renderizar
-  // só recalcula caso produtos ou busca, tenha algum tipo de alteração.
   const produtosFiltrados = useMemo(() => {
-    const texto = busca.toLowerCase();
+    const texto = busca.trim().toLowerCase();
+    if (!texto) return produtos;
     return produtos.filter(
-      (p) =>
-        typeof p?.Produto === "string" &&
-        p.Produto.toLowerCase().includes(texto)
+      (p) => typeof p?.nome === "string" && p.nome.toLowerCase().includes(texto)
     );
   }, [produtos, busca]);
 
-  const renderizarItem = ({ item }) => (
-    <View style={estilos.item}>
-      <View style={estilos.containerDescricao}>
-        <Text style={estilos.nome}>{item.Produto}</Text>
-        <Text style={estilos.segmento}>{item.Segmento}</Text>
-      </View>
-      <View style={estilos.containerPreco}>
-        <Text style={estilos.preco}>R$ {item["Valor"].toFixed(2)}</Text>
-        <View style={estilos.unidade}>
-          <Text style={estilos.quantidade}>{item["Quantidade"]} und x </Text>
-          <Text style={estilos.precoUnidade}>
-            R$ {item["Valor Und"].toFixed(2)}
+  const renderizarItem = useCallback(
+    ({ item }) => (
+      <View style={estilos.item}>
+        <View style={estilos.containerDescricao}>
+          <Text style={estilos.nome} numberOfLines={2}>
+            {item.nome}
           </Text>
+          <View style={estilos.tagSegmento}>
+            <Text style={estilos.segmento} numberOfLines={1}>
+              {item.segmento}
+            </Text>
+          </View>
+        </View>
+
+        <View style={estilos.containerPreco}>
+          <Text style={estilos.preco}>
+            R$ {formatarMoeda(Number(item.precoVenda))}
+          </Text>
+          <View style={estilos.unidade}>
+            <Text style={estilos.quantidade}>{item.quantidade} und</Text>
+            <Text style={estilos.separador}>·</Text>
+            <Text style={estilos.precoUnidade}>
+              R$ {formatarMoeda(Number(item.precoUndVenda))}
+            </Text>
+          </View>
         </View>
       </View>
-    </View>
+    ),
+    []
+  );
+
+  const keyExtractor = useCallback(
+    (item, index) => item?.id?.toString() ?? index.toString(),
+    []
   );
 
   return (
     <View style={estilos.container}>
-      {carregando ? (
-        <ActivityIndicator size="large" color="red" marginTop={30} />
+      <Cabecalho
+        onPress={atualizarProdutos}
+        icone={"reload"}
+        descriptionIcone={"Atualizar"}
+        image={imagem}
+      />
+
+      <View style={estilos.inputWrapper}>
+        <Ionicons name="search-outline" size={18} color="#9A9A9A" />
+        <TextInput
+          placeholder="Buscar produto"
+          placeholderTextColor="#9A9A9A"
+          value={busca}
+          onChangeText={setBusca}
+          style={estilos.entrada}
+          returnKeyType="search"
+        />
+        {busca.length > 0 && (
+          <Ionicons
+            name="close-circle"
+            size={18}
+            color="#C4C4C4"
+            onPress={() => setBusca("")}
+          />
+        )}
+      </View>
+
+      {carregandoProdutos ? (
+        <View style={estilos.loadingContainer}>
+          <Progress.CircleSnail size={40} color={["#F15B6C"]} />
+          <Text style={estilos.loadingTexto}>Carregando produtos...</Text>
+        </View>
       ) : (
-        <>
-          <Cabecalho
-            onPress={() => " "}
-            icone={""}
-            descriptionIcone={""}
-            image={imagem}
-          />
-          <TextInput
-            placeholder="Buscar produto"
-            value={busca}
-            onChangeText={setBusca}
-            style={estilos.entrada}
-          />
-          <FlatList
-            data={produtosFiltrados}
-            keyExtractor={(item) => item.Id.toString()}
-            renderItem={renderizarItem}
-            ListEmptyComponent={
-              <Text style={estilos.vazio}>Nenhum produto encontrado</Text>
-            }
-          />
-        </>
+        <FlatList
+          data={produtosFiltrados}
+          keyExtractor={keyExtractor}
+          renderItem={renderizarItem}
+          contentContainerStyle={estilos.listaContent}
+          showsVerticalScrollIndicator={false}
+          // 🚀 Performance / fluidez
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={10}
+          removeClippedSubviews
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <View style={estilos.vazioContainer}>
+              <Ionicons name="cube-outline" size={40} color="#D0D0D0" />
+              <Text style={estilos.vazio}>
+                {busca.length > 0
+                  ? "Nenhum produto encontrado para essa busca"
+                  : "Nenhum produto cadastrado"}
+              </Text>
+            </View>
+          }
+        />
       )}
     </View>
   );
@@ -107,49 +130,133 @@ const estilos = StyleSheet.create({
   container: {
     flex: 1,
     padding: 16,
+    backgroundColor: "#F5F6FA",
+  },
+
+  inputWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     backgroundColor: "#FFF",
-  },
-  entrada: {
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#CCC",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 16,
+    borderColor: "#EDEDED",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
   },
+
+  entrada: {
+    flex: 1,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: "#1A1A1A",
+  },
+
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  loadingTexto: {
+    marginTop: 14,
+    fontSize: 13,
+    fontWeight: "400",
+    color: "#8A8A8A",
+  },
+
+  listaContent: {
+    paddingBottom: 24,
+  },
+
   item: {
     flexDirection: "row",
-    padding: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#EEE",
+    justifyContent: "space-between",
+    backgroundColor: "#FFF",
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
   },
-  nome: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  segmento: {
-    fontSize: 12,
-    fontWeight: "400",
-  },
+
   containerDescricao: {
-    width: "50%",
+    width: "52%",
+    justifyContent: "center",
   },
+
+  nome: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1A1A1A",
+    marginBottom: 4,
+  },
+
+  tagSegmento: {
+    alignSelf: "flex-start",
+    backgroundColor: "#F1F2F6",
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+
+  segmento: {
+    fontSize: 11,
+    fontWeight: "500",
+    color: "#8A8A8A",
+  },
+
   containerPreco: {
-    width: "50%",
+    width: "44%",
     alignItems: "flex-end",
-    justifyContent: "flex-end",
+    justifyContent: "center",
   },
+
   preco: {
     fontSize: 17,
-    fontWeight: "600",
+    fontWeight: "700",
+    color: "#1A1A1A",
   },
+
   unidade: {
     flexDirection: "row",
+    alignItems: "center",
+    marginTop: 4,
+    gap: 4,
   },
-  quantidade: {},
-  precoUnidade: {},
+
+  quantidade: {
+    fontSize: 11,
+    color: "#9A9A9A",
+  },
+
+  separador: {
+    fontSize: 11,
+    color: "#C4C4C4",
+  },
+
+  precoUnidade: {
+    fontSize: 11,
+    color: "#9A9A9A",
+  },
+
+  vazioContainer: {
+    alignItems: "center",
+    marginTop: 60,
+    gap: 8,
+  },
+
   vazio: {
     textAlign: "center",
-    marginTop: 32,
-    color: "#888",
+    color: "#A0A0A0",
+    fontSize: 13,
   },
 });

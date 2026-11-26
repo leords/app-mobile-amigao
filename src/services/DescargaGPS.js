@@ -1,41 +1,32 @@
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { EnviarSolicitacaoGPSPlanilha } from "./EnviarSolicitacaoGPSPlanilha";
-import { salvarStorage } from "../storage/ControladorStorage";
+import { EnviarSolicitacaoGPSPlanilha } from "./EnviarSolicitacaoGPSPlanilha.js";
+import { removerStorage, salvarStorage } from "../storage/ControladorStorage.js";
+import { criarLocalizacao } from "../API/criarLocalizacao.js";
 
 export const DescargaGPS = async () => {
-  // busca pedidos salvos no storage
 
-  const listGPS = JSON.parse(await AsyncStorage.getItem("@gps")) || [];
+  // busca localizações salvos no storage
+  const listaGPS = JSON.parse(await AsyncStorage.getItem("@gps")) || [];
 
-  // separar pedidos
-  const GPSNaoEnviados = listGPS.filter((p) => !p.enviado);
-  const GPSEnviados = listGPS.filter((p) => p.enviado);
+  console.log('Lista de GPS: ', listaGPS)
 
-  // validando se tem pedidos não enviados.
-  if (GPSNaoEnviados.length > 0) {
-    try {
-      console.log(`Enviando ${GPSNaoEnviados.length} pedidos...`);
-      // enviando para a requisição
+  // validando se tem localizações não enviados.
+  if (listaGPS.length === 0) { 
+    Alert.alert("Nenhum GPS novo para enviar.");
+      return;
+  }
 
-      await EnviarSolicitacaoGPSPlanilha(GPSNaoEnviados);
+  try {
+      // enviando requisição para API
+      const resposta = await criarLocalizacao(listaGPS);
 
-      // marca todos os pedidos do array pedidosNaoEnviados como enviados.
-      const marcados = GPSNaoEnviados.map((p) => ({
-        ...p,
-        enviado: true,
-      }));
-      // criando um novo array com todos os pedidos, independente do status de enviado ou não.
-      const todos = [...GPSEnviados, ...marcados];
+      // por ser dentro de um try/catch só chegará até aqui, caso o retorno da API seja 200=ok.
+      await removerStorage("@gps");
+      
 
-      // salvando novamente no storage de pedidosLineares todos os pedidos
-
-      await salvarStorage("@gps", todos);
-    } catch (error) {
+  } catch (error) {
       console.error("Erro ao enviar GPS:", error);
       console.log("Nenhum GPS novo para enviar.");
-    }
-  } else {
-    Alert.alert("Nenhum GPS novo para enviar.");
   }
 };

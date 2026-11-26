@@ -10,6 +10,11 @@ export const dataHoraFormatada = (data = new Date()) => {
   return format(data, "dd/MM/yyyy HH:mm:ss", { locale: ptBR });
 };
 
+// data formato ISO yyyy-MM-dd
+export const dataISO = (data = new Date()) => {
+  return format(data, "yyyy-MM-dd", { locale: ptBR });
+};
+
 export const pegarDiaSemanaHoje = () => {
   const dias = [
     "DOMINGO",

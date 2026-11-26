@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -12,449 +12,585 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   TouchableWithoutFeedback,
+  ActivityIndicator,
 } from "react-native";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { GpsCliente } from "../utils/GeradorGPSCliente";
-import { buscarStorage, adicionarStorage } from "../storage/ControladorStorage";
-import { buscarProdutosDaAPI } from "../services/ProdutosService";
+import {
+  adicionarStorage,
+  buscarStorage,
+  salvarStorage,
+} from "../storage/ControladorStorage";
 import ModalSelecionarProduto from "../components/ModalSelecionarProduto";
-import { gerarPedidoId, gerarUID } from "../utils/Uid";
-import { SolicitarStatusPedidoPlanilha } from "../services/SolicitarStatusPedidoPlanilha";
+import { gerarPedidoId, gerarUUID } from "../utils/Uid";
+import { usarProdutos } from "../context/ProdutosContext";
+import { useAuth } from "../context/AuthContext";
+import { formatarMoeda } from "../utils/formatarMoeda";
+import { usarFormasPagamento } from "../context/FormasPagamentosContext";
+import { testeConexao } from "../services/TesteConexao";
+import { criarPedidoExterno } from "../API/criarPedidoExterno";
+
+
 
 export default function Pedido() {
-  const [produtos, setProdutos] = useState([]);
+  // Estados
   const [produtoSelecionado, setProdutoSelecionado] = useState(null);
   const [produtoQuery, setProdutoQuery] = useState("");
   const [quantidade, setQuantidade] = useState("");
   const [itensPedido, setItensPedido] = useState([]);
-  const [formaPagamento, setFormaPagamento] = useState("A VISTA");
+  const [formaPagamento, setFormaPagamento] = useState(1); // INICIA COMO A VISTA
   const [modalVisible, setModalVisible] = useState(false);
+  const [salvando, setSalvando] = useState(false);
 
   const navigation = useNavigation();
   const route = useRoute();
-  const { cliente } = route.params;
 
-  // buscando produtos
-  useEffect(() => {
-    const carregarProdutos = async () => {
-      try {
-        //BUSCANDO PRODUTOS NO STORAGED
-        const dados = await buscarStorage("@produtos");
-        // Validando os dados no storaged se o mesmo é um array, se é maior que zero
-        if (dados && Array.isArray(dados) && dados.length > 0) {
-          setProdutos(dados);
-        } else {
-          // caso não, ele faz a requisição da API, para locar produtos no storaded
-          const daAPI = await buscarProdutosDaAPI();
-          setProdutos(daAPI);
-        }
-      } catch (error) {
-        console.log("Erro ao carregar produtos", error);
-        Alert.alert("Erro", "Falha ao carregar os produtos.");
-      }
-    };
-    carregarProdutos();
-  }, []);
+  // Hook
+  const { user } = useAuth();
+  const { cliente } = route.params;
+  const { produtos, carregandoProdutos, atualizarProdutos } = usarProdutos();
+  const { formasPagamento } = usarFormasPagamento(); 
+
+  const qtdNumerica = parseFloat((quantidade || "0").replace(",", "."));
+  const podeAdicionar = !!produtoSelecionado && qtdNumerica > 0;
+  const totalGeral = itensPedido.reduce((acc, i) => acc + i.total, 0);
+
 
   const adicionarItem = () => {
-    if (!produtoSelecionado || !quantidade) return;
+    if (!podeAdicionar) return;
     Keyboard.dismiss();
-    const preco = parseFloat(produtoSelecionado["Valor"]);
-    // usado replace para alterar de virgula para ponto!!!
-    const qtd = parseFloat(quantidade.replace(",", "."));
-    const total = preco * qtd;
 
-    const novoItem = {
-      id: Date.now(),
-      quantidade: qtd,
-      nome: produtoSelecionado.Produto,
-      preco,
-      total,
-    };
+    const preco = parseFloat(produtoSelecionado.precoVenda);
 
-    const LIMITE_PRODUTOS = 18; // PLANILHA SUPORTA ATÉ 19 PRODUTOS POR PEDIDO, LIMITE É 18 PQ ARRAY INICIA EM 0
+    setItensPedido((prev) => {
+      const indiceExistente = prev.findIndex(
+        (item) => item.produtoId === produtoSelecionado.id
+      );
 
-    if (itensPedido.length <= LIMITE_PRODUTOS) {
-      setItensPedido([...itensPedido, novoItem]);
-      //Limpar campos
-      setProdutoSelecionado(null);
-      setProdutoQuery("");
-      setQuantidade("");
-      setModalVisible(false);
-    } else {
-      Alert.alert("Máximo de produtos por pedido é de 19!");
-    }
-  };
+      if (indiceExistente !== -1) {
+        // Produto já existe: soma a quantidade e recalcula o total
+        const atualizado = [...prev];
+        const itemExistente = atualizado[indiceExistente];
+        const novaQuantidade = itemExistente.quantidade + qtdNumerica;
 
-  const removerItem = (id) => {
-    const novaLista = itensPedido.filter((item) => item.id !== id);
-    setItensPedido(novaLista);
-  };
+        atualizado[indiceExistente] = {
+          ...itemExistente,
+          quantidade: novaQuantidade,
+          total: preco * novaQuantidade,
+        };
 
-  const salvarPedido = async () => {
-    if (!itensPedido.length) {
-      Alert.alert("Adicione pelo menos um item ao pedido.");
-      return;
-    }
-    const dataAtual = new Date();
+        return atualizado;
+      }
 
-    const cabecalho = [
-      dataAtual.toLocaleDateString("pt-BR"),
-      cliente.Cliente,
-      cliente.Vendedor,
-    ];
-    const produtosLinearizados = itensPedido.flatMap((item) => [
-      //flatMap = mapeia e achata arrays em uma única etapa, útil para transformar e linearizar dados. (ou seja todos os item. abaixo)
-      item.quantidade,
-      item.nome,
-      item.preco,
-      item.total,
-    ]);
+      const novoProduto = produtos.find(produto => produto.id === produtoSelecionado.id);
 
-    // Corrigido: adiciona o número exato de elementos faltantes até as lacunas de total e pagamento.
-    const faltam = 76 - produtosLinearizados.length;
-    if (faltam > 0) {
-      produtosLinearizados.push(...Array(faltam).fill(""));
-      //push - adiciona um elemento no final de um array
-      //fill - serve para preencher um array com o mesmo valor
-    }
+      // Pegando quantidade e nome do produto a ser adicionado
+      const estoqueProdutoQuantidade = novoProduto?.estoque ?? 0
+      const estoqueProdutoNome = novoProduto?.nome ?? produtoSelecionado.nome
 
-    //CRIANDO A BASE PARA O ID DO PEDIDO
-    const base = ["amigao", cabecalho[0], produtosLinearizados[3], new Date().getTime()].join("|")
+      // validando a quantidade digitada VS quantidade em estoque
+      if(estoqueProdutoQuantidade < qtdNumerica) {
+        Alert.alert(
+          estoqueProdutoQuantidade > 0 
+          ? `Produto ${estoqueProdutoNome} possui apenas ${estoqueProdutoQuantidade} unidades em estoque` 
+          : `Produto ${estoqueProdutoQuantidade} está zerado no estoque!`
+        );
 
+        return prev
+      }
+      
+      const novoItem = {
+        id: Date.now(), // serve para controlar o item no array. (remover)
+        produtoId: produtoSelecionado.id,
+        quantidade: qtdNumerica,
+        nome: produtoSelecionado.nome,
+        preco,
+        total: preco * qtdNumerica,
+      };
 
-    const identificador = ["ID", gerarPedidoId(base)];
-    //const identificador = ["ID", '782926a3-7a0c-522d-8791-b0071d2f0ee2'];
-    
-    const totalGeral = itensPedido.reduce((acc, item) => acc + item.total, 0);
-    const rodape = ["TOTAL", totalGeral, "PAGAMENTO", formaPagamento];  //   //
+      return [...prev, novoItem];
+    });
 
-    const linhaFinal = [
-      ...cabecalho,
-      ...produtosLinearizados,
-      ...rodape,
-      ...identificador,
-    ];
-
-    const pedidoFinal = {
-      cabecalho,
-      itensPedido,
-      rodape,
-    };
-
-    // criando como metadados para resolver a questão do ID único.
-    const linhaFinalComMeta = {
-      meta: {
-        status: "digitado",
-        id: identificador[1],
-      },
-      dados: linhaFinal,
-    };
-
-    await adicionarStorage("@pedidos", pedidoFinal);
-
-    // deixando para coletar o GPS em segunda plano.
-    GpsCliente(pedidoFinal).catch((e) =>
-      console.log("Erro no envio de GPS (em background):", e)
-    );
-
-    await adicionarStorage("@pedidosLineares", linhaFinalComMeta);
-
-    setItensPedido([]);
     setProdutoSelecionado(null);
     setProdutoQuery("");
     setQuantidade("");
-    setModalVisible(false);
+  };
 
-    Alert.alert("Sucesso", "Pedido salvo com sucesso.");
-    navigation.navigate("Client");
+  const confirmarRemocao = (id) => {
+    Alert.alert("Remover item", "Deseja remover este item do pedido?", [
+      { text: "Cancelar", style: "cancel" },
+      { text: "Remover", style: "destructive", onPress: () => removerItem(id) },
+    ]);
+  };
+
+  const removerItem = (id) => {
+    setItensPedido((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const salvarPedido = async () => {
+    
+    if (!itensPedido.length) {
+      Alert.alert("Pedido vazio", "Adicione pelo menos um produto ao pedido.");
+      return;
+    }
+
+    setSalvando(true);
+    try {
+      
+      // validando a existencia de cliente.id
+      if (!cliente.id) return;
+
+      const pedidoUuid = gerarUUID();
+      const dataAgora = Date.now();
+
+      // Criando a estrutura técnica do pedido para enviar via req
+      const pedido = {
+        uuid: pedidoUuid,
+        data: dataAgora,
+        clienteId: cliente.id,
+        formaPagamentoId: formaPagamento,
+        vendedor: cliente.vendedor,
+        usuarioId: user.id,
+        itens: itensPedido.map((item) => ({
+          produtoId: item.produtoId,
+          quantidade: item.quantidade,
+          valorUnit: item.preco || 0,
+        })),
+      };
+
+      // Validando o objeto
+      if (
+        !pedido.data ||
+        !pedido.clienteId ||
+        !pedido.formaPagamentoId ||
+        !pedido.vendedor ||
+        !pedido.usuarioId ||
+        pedido.itens.length === 0
+      ) {
+        Alert.alert("Atenção", "Dados do pedido incompletos.");
+        return;
+      }
+
+      // Criando estrutura amigável para listar pedidos no app
+      const pedidoParaLista = {
+        uuid: pedidoUuid,
+        data: dataAgora,
+        status: "pendente",
+        clienteId: cliente.id,
+        cliente: cliente.nome || "",
+        clienteCnpj: cliente.cnpj || "",
+        formaPagamento: formasPagamento.find((forma) => forma.id === formaPagamento)?.nome,
+        vendedor: user.nome,
+        itens: itensPedido.map((item) => ({
+          nome: item.nome,
+          produtoId: item.produtoId,
+          quantidade: item.quantidade,
+          valorUnit: item.preco,
+          total: item.total,
+        })),
+        total: totalGeral || 0,
+      };
+
+      // 1. Grava no storage local antes de qualquer requisição de rede (Offline-First)
+      await adicionarStorage("@pedidos", pedido);
+      await adicionarStorage("@pedidoParaLista", pedidoParaLista);
+
+      // Função que coleta as coords e salva no storage em background
+      GpsCliente(pedido).catch((e) =>
+        console.log("Erro no envio de GPS (background):", e)
+      );
+
+      // 2. Se houver conexão com a internet, tenta sincronizar imediatamente com a central
+      let enviadoOnline = false;
+      try {
+        const temInternet = await testeConexao().catch(() => false);
+
+        if (temInternet) {
+          const retornoAPI = await criarPedidoExterno([pedido]);
+          const enviadoComSucesso =
+            Array.isArray(retornoAPI?.enviados) &&
+            retornoAPI.enviados.some((p) => p.uuid === pedidoUuid);
+
+          if (enviadoComSucesso) {
+            enviadoOnline = true;
+
+            // Remove de @pedidos para não duplicar na Descarga
+            const pedidosAtuais = (await buscarStorage("@pedidos")) || [];
+            const pedidosRestantes = pedidosAtuais.filter((p) => p.uuid !== pedidoUuid);
+            await salvarStorage("@pedidos", pedidosRestantes);
+
+            // Atualiza status para 'enviado' no @pedidoParaLista
+            const listaAtuais = (await buscarStorage("@pedidoParaLista")) || [];
+            const listaAtualizada = listaAtuais.map((p) =>
+              p.uuid === pedidoUuid ? { ...p, status: "enviado" } : p
+            );
+            await salvarStorage("@pedidoParaLista", listaAtualizada);
+
+            // Atualiza produtos/estoque em background
+            if (typeof atualizarProdutos === "function") {
+              atualizarProdutos().catch(() => {});
+            }
+          }
+        } else {
+          console.log(
+            "Sem internet no momento: pedido salvo no storage (@pedidos) para descarga."
+          );
+        }
+      } catch (errEnvio) {
+        console.log(
+          "Aviso: Pedido salvo apenas localmente (modo offline ou conexão oscilou):",
+          errEnvio.message
+        );
+      }
+
+      if (enviadoOnline) {
+        Alert.alert("Sucesso", "Pedido enviado com sucesso para a central!", [
+          { text: "OK", onPress: () => navigation.navigate("Client") },
+        ]);
+      } else {
+        Alert.alert(
+          "Pedido Salvo",
+          "Pedido salvo no dispositivo (offline). Ele está seguro e será sincronizado na Descarga.",
+          [{ text: "OK", onPress: () => navigation.navigate("Client") }]
+        );
+      }
+
+    } catch (e) {
+      Alert.alert("Erro", "Não foi possível salvar o pedido. Tente novamente.");
+      console.log(e);
+    } finally {
+      setSalvando(false);
+    }
   };
 
   return (
-    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={80}
-      >
-        <SafeAreaView style={{ flex: 1 }}>
-          <View style={[styles.container, { flex: 1 }]}>
-            {/* TOPO FIXO */}
-            <Text style={styles.titulo}>CLIENTE {cliente.Cliente}</Text>
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={80}
+    >
+      <SafeAreaView style={{ flex: 1 }}>
+        <View style={styles.container}>
+          {/* CABEÇALHO + FORMULÁRIO (fecham teclado ao tocar fora dos inputs) */}
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View>
+              {/* CABEÇALHO */}
+              <View style={styles.header}>
+                <Text style={styles.titulo}>{cliente.nome}</Text>
+                <Text style={styles.subtitulo}>Vendedor: {cliente.vendedor}</Text>
+              </View>
 
-            <Text style={styles.label}>Selecione o produto</Text>
-            <TouchableOpacity
-              onPress={() => setModalVisible(true)}
-              style={styles.input}
-            >
-              <Text>
-                {produtoSelecionado
-                  ? produtoSelecionado.Produto
-                  : "Clique para selecionar"}
-              </Text>
-            </TouchableOpacity>
+              {/* FORMULÁRIO DE ADIÇÃO */}
+              <View style={styles.card}>
+                <Text style={styles.label}>Produto</Text>
+                <TouchableOpacity
+                  onPress={() => setModalVisible(true)}
+                  style={styles.inputSelect}
+                  disabled={carregandoProdutos}
+                >
+                  <Text style={produtoSelecionado ? styles.inputTextSelected : styles.inputPlaceholder}>
+                    {carregandoProdutos
+                      ? "Carregando produtos..."
+                      : produtoSelecionado
+                      ? produtoSelecionado.nome
+                      : "Toque para selecionar um produto"}
+                  </Text>
+                  {carregandoProdutos && <ActivityIndicator size="small" />}
+                </TouchableOpacity>
 
-            <View style={styles.quantidade}>
-              <Text style={styles.label}>Quantidade</Text>
-              <TextInput
-                keyboardType="numeric"
-                style={styles.inputText}
-                placeholder="0"
-                value={quantidade}
-                onChangeText={setQuantidade}
-              />
-            </View>
+                <View style={styles.linhaQuantidadePreco}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Quantidade</Text>
+                    <TextInput
+                      keyboardType="numeric"
+                      style={styles.inputQuantidade}
+                      placeholder="0"
+                      placeholderTextColor="#aaa"
+                      value={quantidade}
+                      onChangeText={setQuantidade}
+                    />
+                  </View>
 
-            {produtoSelecionado && quantidade ? (
-              <Text style={styles.total}>
-                Item:{" "}
-                {new Intl.NumberFormat("pt-BR", {
-                  style: "currency",
-                  currency: "BRL",
-                }).format(
-                  parseFloat((quantidade || "0").replace(",", ".")) *
-                    parseFloat(produtoSelecionado["Valor"] || 0)
-                )}
-              </Text>
-            ) : null}
-
-            <TouchableOpacity style={styles.botaoSave} onPress={adicionarItem}>
-              <Text style={styles.botaoTexto}>Adicionar Produto</Text>
-            </TouchableOpacity>
-
-            {/* LISTA ROLÁVEL */}
-            <FlatList
-              data={itensPedido}
-              keyExtractor={(item) => item.id.toString()}
-              showsVerticalScrollIndicator={true}
-              scrollEnabled={true}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              contentContainerStyle={{ paddingBottom: 20 }}
-              style={{ flex: 1 }} // 👈 rola apenas a FlatList
-              renderItem={({ item }) => (
-                <View style={styles.itemLinha}>
-                  <View style={styles.produtoLinha}>
-                    <Text>
-                      {item.quantidade}x - {item.nome} - R${" "}
-                      {item.total.toFixed(2)}
+                  <View style={{ flex: 1, alignItems: "flex-end" }}>
+                    <Text style={styles.label}>Subtotal</Text>
+                    <Text style={styles.subtotalValor}>
+                      {podeAdicionar
+                        ? formatarMoeda(qtdNumerica * (produtoSelecionado?.precoVenda || 0))
+                        : "R$ 0,00"}
                     </Text>
                   </View>
-                  <View style={styles.botaoRemoverProdutoLinha}>
-                    <TouchableOpacity
-                      onPress={() =>
-                        Alert.alert("Cancelar", "Deseja remover este item?", [
-                          { text: "Não", style: "cancel" },
-                          {
-                            text: "Sim",
-                            onPress: () => removerItem(item.id),
-                          },
-                        ])
-                      }
-                    >
-                      <Text style={{ color: "red" }}>Remover</Text>
-                    </TouchableOpacity>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.botaoAdicionar, !podeAdicionar && styles.botaoDesabilitado]}
+                  onPress={adicionarItem}
+                  disabled={!podeAdicionar}
+                >
+                  <Text style={styles.botaoTexto}>+ Adicionar Produto</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* LISTA DE ITENS - HEADER */}
+              <View style={styles.listaHeaderRow}>
+                <Text style={styles.listaTitulo}>Itens do pedido</Text>
+              </View>
+            </View>
+          </TouchableWithoutFeedback>
+
+          {/* LISTA DE PRODUTOS - área com scroll livre, sem TouchableWithoutFeedback por cima */}
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <FlatList
+              data={itensPedido}
+              keyExtractor={(item) => String(item.id)}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              nestedScrollEnabled={true}
+              showsVerticalScrollIndicator={true}
+              contentContainerStyle={
+                itensPedido.length === 0
+                  ? { flexGrow: 1, justifyContent: "center" }
+                  : { paddingBottom: 12 }
+              }
+              style={{ flex: 1 }}
+              ListEmptyComponent={
+                <View style={styles.vazioContainer}>
+                  <Text style={styles.vazioTexto}>Nenhum item adicionado ainda.</Text>
+                </View>
+              }
+              renderItem={({ item }) => (
+                <View style={styles.itemCard}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.itemNome}>{item.nome}</Text>
+                    <Text style={styles.itemDetalhe}>
+                      {item.quantidade} x {formatarMoeda(item.preco)} = {formatarMoeda(item.total)}
+                    </Text>
                   </View>
+                  <TouchableOpacity onPress={() => confirmarRemocao(item.id)} style={styles.botaoRemover}>
+                    <Text style={styles.botaoRemoverTexto}>✕</Text>
+                  </TouchableOpacity>
                 </View>
               )}
             />
+          </View>
 
-            {/* RODAPÉ FIXO */}
-            <Text style={styles.total}>
-              Total Pedido: R${" "}
-              {itensPedido.reduce((acc, i) => acc + i.total, 0).toFixed(2)}
-            </Text>
+          {/* RODAPÉ FIXO */}
+          <View style={styles.footer}>
+            <Text style={styles.total}>Total: {formatarMoeda(totalGeral)}</Text>
 
-            <View style={styles.ultimoContainer}>
-              <Text style={styles.label}>Forma de Pagamento</Text>
-              <FlatList
-                data={["A VISTA", "PIX", "VALE", "CARTÃO", "BOLETO", "CHEQUE"]}
-                keyExtractor={(item) => item}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                renderItem={({ item }) => (
-                  <TouchableOpacity
+            <Text style={styles.label}>Forma de Pagamento</Text>
+            <FlatList
+              data={formasPagamento}
+              keyExtractor={(item) => item.id}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingVertical: 4 }}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.opcaoPagamento, formaPagamento === item.id && styles.opcaoSelecionada]}
+                  onPress={() => setFormaPagamento(item.id)}
+                >
+                  <Text
                     style={[
-                      styles.opcaoPagamento,
-                      formaPagamento === item && styles.opcaoSelecionada,
+                      styles.opcaoTexto,
+                      formaPagamento === item.id && { color: "#fff" },
                     ]}
-                    onPress={() => setFormaPagamento(item)}
                   >
-                    <Text style={styles.opcaoTexto}>{item}</Text>
-                  </TouchableOpacity>
-                )}
-              />
-            </View>
+                    {item.nome}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            />
 
             <View style={styles.containerButton}>
               <TouchableOpacity
-                style={[styles.botaoCondition, { backgroundColor: "red" }]}
-                onPress={() => {
-                  Alert.alert("Cancelar", "Deseja cancelar o pedido?", [
+                style={[styles.botaoCondition, styles.botaoCancelar]}
+                onPress={() =>
+                  Alert.alert("Cancelar pedido", "Deseja cancelar e sair sem salvar?", [
                     { text: "Não", style: "cancel" },
-                    {
-                      text: "Sim",
-                      onPress: () => navigation.navigate("Client"),
-                    },
-                  ]);
-                }}
+                    { text: "Sim", onPress: () => navigation.navigate("Client") },
+                  ])
+                }
               >
                 <Text style={styles.botaoTexto}>Cancelar</Text>
               </TouchableOpacity>
+
               <TouchableOpacity
-                style={[styles.botaoCondition, { backgroundColor: "green" }]}
-                onPress={() => {
-                  Alert.alert("Salvar", "Deseja salvar o pedido?", [
+                style={[
+                  styles.botaoCondition,
+                  styles.botaoSalvar,
+                  (!itensPedido.length || salvando) && styles.botaoDesabilitado,
+                ]}
+                disabled={!itensPedido.length || salvando}
+                onPress={() =>
+                  Alert.alert("Salvar pedido", "Confirma o salvamento deste pedido?", [
                     { text: "Não", style: "cancel" },
-                    { text: "Sim", onPress: () => salvarPedido() },
-                  ]);
-                }}
+                    { text: "Sim", onPress: salvarPedido },
+                  ])
+                }
               >
-                <Text style={styles.botaoTexto}>Salvar Pedido</Text>
+                {salvando ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.botaoTexto}>Salvar Pedido</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
+        </View>
 
-          {/* MODAL PRODUTO */}
-          <ModalSelecionarProduto
-            visible={modalVisible}
-            onClose={() => setModalVisible(false)}
-            produtos={produtos}
-            query={produtoQuery}
-            setQuery={setProdutoQuery}
-            onSelecionar={(item) => {
-              setProdutoSelecionado(item);
-              setProdutoQuery(String(item.Produto));
-            }}
-          />
-        </SafeAreaView>
-      </KeyboardAvoidingView>
-    </TouchableWithoutFeedback>
+        <ModalSelecionarProduto
+          visible={modalVisible}
+          onClose={() => setModalVisible(false)}
+          produtos={produtos}
+          query={produtoQuery}
+          setQuery={setProdutoQuery}
+          onSelecionar={(item) => {
+            setProdutoSelecionado(item);
+            setProdutoQuery(String(item.nome));
+            setModalVisible(false);
+          }}
+        />
+
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: 24,
-  },
-  titulo: {
-    fontSize: 20,
-    fontWeight: "400",
-    marginBottom: 10,
-    textAlign: "center",
-  },
-  label: {
-    marginTop: 4,
-    marginBottom: 4,
-    fontWeight: "400",
-    fontSize: 12,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: "#ccc",
-    borderRadius: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 12,
+  container: { flex: 1, padding: 16, backgroundColor: "#f2f2f2", minHeight: 0 },
+
+  header: { marginBottom: 12 },
+  titulo: { fontSize: 20, fontWeight: "700", color: "#222" },
+  subtitulo: { fontSize: 13, color: "#666", marginTop: 2 },
+
+  card: {
     backgroundColor: "#fff",
+    borderRadius: 10,
+    padding: 14,
+    marginBottom: 14,
+    shadowColor: "#000",
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 1,
   },
-  quantidade: {
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 10,
-  },
-  inputText: {
+
+  label: { fontSize: 12, fontWeight: "600", color: "#555", marginBottom: 4 },
+
+  inputSelect: {
     borderWidth: 1,
-    borderColor: "#ccc",
-    padding: 8,
-    marginBottom: 10,
-    borderRadius: 5,
-    width: "20%",
-    height: 50,
-    textAlign: "center",
-    fontSize: 30,
-    fontWeight: "600",
-    backgroundColor: "#fff",
-  },
-  itemLinha: {
+    borderColor: "#ddd",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+    backgroundColor: "#fafafa",
     flexDirection: "row",
     justifyContent: "space-between",
-    marginBottom: 10,
+    alignItems: "center",
   },
-  botaoSave: {
-    backgroundColor: "#444",
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 20,
-    marginTop: 10,
-  },
-  botaoCondition: {
-    backgroundColor: "#444",
-    padding: 12,
-    borderRadius: 8,
-    marginVertical: 10,
-    width: "45%",
-  },
-  botaoTexto: {
-    color: "white",
-    textAlign: "center",
-  },
-  total: {
-    fontWeight: "bold",
-    marginTop: 15,
-    textAlign: "center",
-    fontSize: 18,
-    marginBottom: 10,
-  },
-  containerButton: {
+  inputTextSelected: { color: "#222", fontWeight: "500" },
+  inputPlaceholder: { color: "#999" },
+
+  linhaQuantidadePreco: {
     flexDirection: "row",
-    justifyContent: "space-around",
+    alignItems: "flex-end",
+    marginTop: 12,
+    marginBottom: 4,
   },
+  inputQuantidade: {
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 8,
+    height: 48,
+    textAlign: "center",
+    fontSize: 22,
+    fontWeight: "700",
+    backgroundColor: "#fafafa",
+    width: 90,
+  },
+  subtotalValor: { fontSize: 18, fontWeight: "700", color: "#2e7d32" },
+
+  botaoAdicionar: {
+    backgroundColor: "#1976d2",
+    borderRadius: 8,
+    paddingVertical: 12,
+    marginTop: 14,
+    alignItems: "center",
+  },
+  botaoDesabilitado: { opacity: 0.4 },
+
+  listaHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 6,
+  },
+  listaTitulo: { fontSize: 14, fontWeight: "700", color: "#333" },
+  listaContador: { fontSize: 12, color: "#888" },
+
+  vazioContainer: { paddingVertical: 24, alignItems: "center" },
+  vazioTexto: { color: "#999" },
+
+  itemCard: {
+    backgroundColor: "#fff",
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    shadowColor: "#000",
+    shadowOpacity: 0.04,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  itemNome: { fontWeight: "600", color: "#222", marginBottom: 2 },
+  itemDetalhe: { fontSize: 12, color: "#666" },
+
+  botaoRemover: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#ffebee",
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 10,
+  },
+  botaoRemoverTexto: { color: "#d32f2f", fontWeight: "700" },
+
+  footer: {
+    borderTopWidth: 1,
+    borderColor: "#e0e0e0",
+    paddingTop: 10,
+    marginTop: 6,
+  },
+  total: { fontSize: 18, fontWeight: "700", textAlign: "center", marginBottom: 8, color: "#222" },
+
   opcaoPagamento: {
     alignItems: "center",
     justifyContent: "center",
-    height: 40,
-    width: 70,
-    borderRadius: 6,
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: "#ccc",
-    backgroundColor: "#f9f9f9",
-    marginLeft: 8,
-  },
-  opcaoSelecionada: {
-    backgroundColor: "#4caf50",
-    borderColor: "#4caf50",
-  },
-  opcaoTexto: {
-    color: "#333",
-    fontWeight: "bold",
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.3)",
-    padding: 20,
-  },
-  modalContainer: {
     backgroundColor: "#fff",
-    borderRadius: 10,
-    padding: 20,
-    maxHeight: "80%",
+    marginRight: 8,
   },
-  sugestaoItem: {
-    padding: 10,
-    borderBottomWidth: 1,
-    borderColor: "#eee",
+  opcaoSelecionada: { backgroundColor: "#4caf50", borderColor: "#4caf50" },
+  opcaoTexto: { color: "#333", fontWeight: "600", fontSize: 12 },
+
+  containerButton: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 12,
+    gap: 10,
   },
-  ultimoContainer: {
-    alignItems: "flex-start",
-    justifyContent: "flex-start",
-    marginBottom: 15,
-    paddingHorizontal: 5,
+  botaoCondition: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: "center",
   },
-  produtoLinha: {
-    width: "83%",
-  },
-  botaoRemoverProdutoLinha: {
-    width: "18%",
-  },
+  botaoCancelar: { backgroundColor: "#e53935" },
+  botaoSalvar: { backgroundColor: "#2e7d32" },
+  botaoTexto: { color: "#fff", fontWeight: "700" },
 });

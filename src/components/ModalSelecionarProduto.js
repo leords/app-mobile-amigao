@@ -21,11 +21,12 @@ export default function ModalSelecionarProduto({
   setQuery,
   onSelecionar,
 }) {
+
   const filtrarProdutos = (busca) => {
     if (!busca || busca.trim() === "") return produtos;
 
     return produtos.filter((p) => {
-      const nome = String(p?.Produto ?? "").toLowerCase();
+      const nome = String(p?.nome ?? "").toLowerCase();
       return nome.includes(busca.toLowerCase());
     });
   };
@@ -51,7 +52,7 @@ export default function ModalSelecionarProduto({
 
             <FlatList
               data={filtrarProdutos(query)}
-              keyExtractor={(item) => item.Id.toString()}
+              keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => (
                 <TouchableOpacity
@@ -62,7 +63,7 @@ export default function ModalSelecionarProduto({
                     setTimeout(onClose, Platform.OS === "android" ? 250 : 0);
                   }}
                 >
-                  <Text>{item.Produto}</Text>
+                  <Text>{item.nome}</Text>
                 </TouchableOpacity>
               )}
               ListEmptyComponent={
@@ -78,6 +79,7 @@ export default function ModalSelecionarProduto({
             >
               <Text style={styles.botaoTexto}>Fechar</Text>
             </TouchableOpacity>
+
           </View>
         </View>
       </TouchableWithoutFeedback>

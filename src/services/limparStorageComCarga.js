@@ -4,12 +4,14 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const limparStorageComCarga = async () => {
   const chaves = [
-    "@pedidosLineares",
+    "@pedidoParaLista",
     "@pedidos",
     "@clientes",
-    "@pedidosLinearesDeletados", //
-    "@pedidosDeletados", //
+    "@gps",
+    "@pedidosDeletados",
     "@cadastro",
+    "@pagamentos",
+    "@pendencias",
   ];
 
   try {
@@ -29,8 +31,7 @@ export const limparStorageComCarga = async () => {
     );
 
     if (todasRemovidas) {
-      console.log("Carga realizada com sucesso!");
-      //Alert.alert("Carga em andanmento!");
+      console.log("Carga realizada com sucesso!!");
     } else {
       console.log(resultados);
       console.warn("Algumas chaves não foram removidas!");

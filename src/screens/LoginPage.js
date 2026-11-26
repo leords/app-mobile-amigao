@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Login } from "../services/Login";
+import { authLogin, Login } from "../services/Login";
 import {
   Text,
   TextInput,
@@ -18,24 +18,32 @@ import { useAuth } from "../context/AuthContext";
 export default function TelaLogin() {
   const [usuario, setUsuario] = useState();
   const [senha, setSenha] = useState();
+  const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
-  const { setUser } = useAuth();
+  const { login } = useAuth();
 
-  const realizarLogin = async () => {
-    Keyboard.dismiss();
-    setCarregando(true);
-    const resultado = await Login(usuario.trim(), senha.trim());
-    console.log(resultado);
 
-    if (resultado.status === "ok") {
-      console.log("Login correto, retorno: ", resultado.usuarioLogado.nome);
-      setUser(resultado.usuarioLogado.nome);
-      Alert.alert("Login efetuado com sucesso");
-    } else {
-      Alert.alert("Erro", resultado.message);
+  // Função de autenticação
+  async function realizarLogin() {
+
+    setErro("");
+    if (!usuario || !senha) {
+      setErro("Preencha usuário e senha");
+      return;
     }
-    setCarregando(false);
-  };
+    setCarregando(true);
+    try {
+      const resposta = await authLogin({ usuario, senha });
+      login(resposta);
+
+    } catch (e) {
+      setErro(e.message || "Usuário ou senha inválidos");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  
 
   return (
     <KeyboardAvoidingView
@@ -53,26 +61,27 @@ export default function TelaLogin() {
         />
 
         <TextInput
-          placeholder="USUÁRIO"
+          placeholder="Digite seu usuário"
           style={estilos.entrada}
           placeholderTextColor="#888"
           value={usuario}
-          onChangeText={(text) => setUsuario(text.toUpperCase())}
-          autoCapitalize="characters"
+          onChangeText={(text) => setUsuario(text)}
         />
         <TextInput
-          placeholder="SENHA"
+          placeholder="Digite sua senha"
           style={estilos.entrada}
           secureTextEntry
           placeholderTextColor="#888"
           value={senha}
-          onChangeText={(text) => setSenha(text.toUpperCase())}
-          autoCapitalize="characters"
+          onChangeText={(text) => setSenha(text)}
         />
+        {erro ? <Text>{erro}</Text> : null}
         {carregando ? (
           <ActivityIndicator size="large" color="red" marginTop={30} />
         ) : (
-          <TouchableOpacity onPress={realizarLogin} style={estilos.botao}>
+          <TouchableOpacity 
+            onPress={realizarLogin} 
+            style={estilos.botao}>
             <Text style={estilos.textoBotao}>Entrar</Text>
           </TouchableOpacity>
         )}

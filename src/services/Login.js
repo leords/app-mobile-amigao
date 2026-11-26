@@ -1,34 +1,25 @@
-import Constants from "expo-constants";
-import {
-  buscarStorage,
-  removerStorage,
-  salvarStorage,
-} from "../storage/ControladorStorage";
+// API/pedido/buscarPedidosCarregados.js
+import axios from "axios";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { api } from "../utils/conexaoAxios";
 
-export const Login = async (usuario, senha) => {
-  const URL_API_LOGIN = process.env.EXPO_PUBLIC_URL_API_LOGIN
 
+export const authLogin = async (credenciais) => {
   try {
-    const response = await fetch(URL_API_LOGIN, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ usuario, senha }),
-    });
+    const resposta = await api.post("/login", credenciais);
 
-    const texto = await response.text();
-    console.log("Resposta da API", texto);
-
-    if (texto === "ok") {
-      const usuarioLogado = { nome: usuario };
-      await salvarStorage("@user", usuarioLogado.nome);
-      return { status: "ok", usuarioLogado };
-    } else {
-      await removerStorage("@user");
-      return { status: "erro", message: "Usuário não encontrado" };
-    }
+    return resposta.data;
   } catch (error) {
-    return { status: "erro", message: "Erro de comunicação com o servidor" };
+    console.log(error);
+
+    if (error.response) {
+      throw new Error(error.response.data.mensagem || "Erro na requisição");
+    }
+
+    if (error.request) {
+      throw new Error("Servidor não respondeu, tente novamente");
+    }
+
+    throw new Error(error.message);
   }
 };

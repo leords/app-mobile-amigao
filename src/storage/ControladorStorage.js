@@ -10,6 +10,7 @@ export const buscarStorage = async (chave) => {
     return [];
   }
 };
+
 // Salvar dados
 export const salvarStorage = async (chave, valor) => {
   try {
@@ -32,6 +33,8 @@ export const removerStorage = async (chave) => {
 export const adicionarStorage = async (chave, novoPedido) => {
   try {
     let pedidosAtuais = await buscarStorage(chave);
+
+    // Se não for um array, transforme para um array vazio.
     if (!Array.isArray(pedidosAtuais)) pedidosAtuais = [];
 
     const novosPedidos = [...pedidosAtuais, novoPedido];
@@ -39,9 +42,9 @@ export const adicionarStorage = async (chave, novoPedido) => {
     // Salva novamente no storage
     await salvarStorage(chave, novosPedidos);
 
-    // apenas os pedidos lineares tem id
     console.log("Pedido adicionado com sucesso na chave:", chave);
-    return novoPedido; // caso precise usar o pedido adicionado
+
+    return novoPedido; 
   } catch (error) {
     console.error(`Erro ao adicionar pedido na chave ${chave}`, error);
   }
@@ -49,59 +52,100 @@ export const adicionarStorage = async (chave, novoPedido) => {
 
 export const removerPedidoPorIndiceDoStorage = async (indice) => {
   try {
+    // Buscar pedidos no storaged
     const pedidos = await buscarStorage("@pedidos");
-    const pedidosLineares = await buscarStorage("@pedidosLineares");
-    console.log("Lineares", pedidosLineares);
+    const pedidosLista = await buscarStorage("@pedidoParaLista");
 
-    if (!pedidos || pedidos.length === 0) {
+    console.log('Tamanho de pedidos: ', pedidos.length)
+    console.log('Tamanho de pedidosLista: ', pedidosLista.length)
+
+    // validando pedidos e pedidosLista.
+    if (!pedidos || pedidos.length === 0 || !pedidosLista || pedidosLista.length === 0) {
       console.log("Nenhum pedido encontrado.");
       return;
     }
 
-    console.log("indice", indice);
-
-    if (indice < 0 || indice >= pedidos.length) {
+    // Validando se o indice passado está dentro das possibilidades de pedidos.
+    if (indice < 0 || indice >= pedidos.length || indice >= pedidosLista.length) {
       console.warn("Índice inválido.");
       console.log("Índice inválido.");
       return;
     }
 
-    // (_, i) => i !== indice = callback do filter
-
-    //criando array novo sem o array do index passado e atualiando os storage
+    // criando um array, filtrando todos os pedidos com indice diferente do passado
     const pedidosAtualizados = pedidos.filter((_, i) => i !== indice);
     await salvarStorage("@pedidos", pedidosAtualizados);
 
-    const pedidosLinearesAtualizados = pedidosLineares.filter(
-      (_, i) => i !== indice
-    );
-    await salvarStorage("@pedidosLineares", pedidosLinearesAtualizados);
+    // criando um array, filtrando todos os pedidos com indice diferente do passado
+    const pedidosListaAtualizados = pedidosLista.filter((_, i) => i !== indice);
+    await salvarStorage("@pedidoParaLista", pedidosListaAtualizados);
 
-    // em ultimos caso, caso haver apenas 1 pedido na lista no momento de deletar o pedido, apagar o storage inteiro!!!!!
 
-    //cria um historico de pedidos que foram deletados.
+    // cria um historico de pedidos deletados.
     const pedidosDeletadosAnteriores = await buscarStorage("@pedidosDeletados");
     const pedidoDeletado = pedidos.filter((_, i) => i === indice);
     const novosDeletados = [...pedidosDeletadosAnteriores, ...pedidoDeletado];
 
     // atualiza lista de pedidosDeletados com array novo
     await salvarStorage("@pedidosDeletados", novosDeletados);
-
-    //cria um historico de pedidos lineares que foram deletados.
-    const pedidosLinearesDeletadosAnteriores = await buscarStorage(
-      "@pedidosLinearesDeletados"
-    );
-    const pedidoLinearDeletado = pedidosLineares.filter((_, i) => i === indice);
-    const novosLinearesDeletados = [
-      ...pedidosLinearesDeletadosAnteriores,
-      ...pedidoLinearDeletado,
-    ];
-
-    // atualiza lista de pedidosLinearesDeletados com array novo
-    await salvarStorage("@pedidosLinearesDeletados", novosLinearesDeletados);
-
+ 
     console.log("Pedido deletado com sucesso.");
   } catch (error) {
     console.error("Erro ao deletar o pedido", error);
   }
 };
+
+// Atualiza um pedido existente no storage local (em memória) pelo UUID
+export const atualizarPedidoNoStorage = async (uuid, dadosPedido, dadosPedidoLista) => {
+  try {
+    const pedidos = await buscarStorage("@pedidos");
+    const pedidosLista = await buscarStorage("@pedidoParaLista");
+
+    if (Array.isArray(pedidos)) {
+      const novosPedidos = pedidos.map((p) =>
+        p.uuid === uuid ? { ...p, ...dadosPedido } : p
+      );
+      await salvarStorage("@pedidos", novosPedidos);
+    }
+
+    if (Array.isArray(pedidosLista)) {
+      const novosPedidosLista = pedidosLista.map((p) =>
+        p.uuid === uuid ? { ...p, ...dadosPedidoLista } : p
+      );
+      await salvarStorage("@pedidoParaLista", novosPedidosLista);
+    }
+
+    console.log("Pedido atualizado com sucesso no storage:", uuid);
+    return true;
+  } catch (error) {
+    console.error("Erro ao atualizar pedido no storage:", error);
+    throw error;
+  }
+};
+
+// Remove um pedido do storage pelo UUID
+export const removerPedidoPorUUIDDoStorage = async (uuid) => {
+  try {
+    const pedidos = (await buscarStorage("@pedidos")) || [];
+    const pedidosLista = (await buscarStorage("@pedidoParaLista")) || [];
+
+    const pedidosAtualizados = pedidos.filter((p) => p.uuid !== uuid);
+    await salvarStorage("@pedidos", pedidosAtualizados);
+
+    const pedidosListaAtualizados = pedidosLista.filter((p) => p.uuid !== uuid);
+    await salvarStorage("@pedidoParaLista", pedidosListaAtualizados);
+
+    const pedidosDeletadosAnteriores = (await buscarStorage("@pedidosDeletados")) || [];
+    const pedidoDeletado = pedidos.filter((p) => p.uuid === uuid);
+    if (pedidoDeletado.length > 0) {
+      await salvarStorage("@pedidosDeletados", [...pedidosDeletadosAnteriores, ...pedidoDeletado]);
+    }
+
+    console.log("Pedido removido por UUID com sucesso:", uuid);
+    return true;
+  } catch (error) {
+    console.error("Erro ao deletar pedido por UUID:", error);
+    return false;
+  }
+};
+
